@@ -1,0 +1,9 @@
+Bot OK: True | Name: zoz_zoz_bot
+Updates OK: True | Count: 7
+  [129979404] TYPE=message | CHAT=1002822268 | TEXT=https://www.peopleperhour.com/freelance-jobs/design/web-design/ux-designer-more-needed-lead-generati
+  [129979405] TYPE=message | CHAT=1002822268 | TEXT=/help
+  [129979406] TYPE=message | CHAT=1002822268 | TEXT=https://www.peopleperhour.com/freelance-jobs/design/web-design/ux-designer-more-needed-lead-generati
+  [129979407] TYPE=message | CHAT=1002822268 | TEXT=https://mostaql.com/project/1223434-%D8%A8%D8%B1%D9%85%D8%AC%D8%A9-%D9%85%D8%AA%D8%A7%D8%AC%D8%B1-%D
+  [129979408] TYPE=message | CHAT=1002822268 | TEXT=/help
+  [129979409] TYPE=message | CHAT=1002822268 | TEXT=https://mostaql.com/project/1223434-%D8%A8%D8%B1%D9%85%D8%AC%D8%A9-%D9%85%D8%AA%D8%A7%D8%AC%D8%B1-%D
+  [129979410] TYPE=message | CHAT=1002822268 | TEXT=https://mostaql.com/project/1223434-%D8%A8%D8%B1%D9%85%D8%AC%D8%A9-%D9%85%D8%AA%D8%A7%D8%AC%D8%B1-%D

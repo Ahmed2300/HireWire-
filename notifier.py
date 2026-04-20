@@ -7,7 +7,7 @@ import re
 import time
 import requests
 
-from config import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, logger
+from config import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_GROUP_ID, logger
 
 
 # Telegram message size limit
@@ -115,7 +115,7 @@ def _send_message(
     retries: int = 2,
 ) -> bool:
     """
-    Send a single message to Telegram with retry logic.
+    Send a single message to ALL configured Telegram destinations.
     Sanitizes HTML before sending to prevent parse errors.
     Falls back to plain text only as a last resort.
     """
@@ -126,9 +126,31 @@ def _send_message(
     if parse_mode == "HTML":
         text = _sanitize_html(text)
 
+    # Build list of destination chat IDs
+    destinations = [TELEGRAM_CHAT_ID]
+    if TELEGRAM_GROUP_ID and TELEGRAM_GROUP_ID != TELEGRAM_CHAT_ID:
+        destinations.append(TELEGRAM_GROUP_ID)
+
+    all_success = True
+    for dest_chat_id in destinations:
+        success = _send_to_chat(dest_chat_id, text, parse_mode, disable_preview, retries)
+        if not success:
+            all_success = False
+
+    return all_success
+
+
+def _send_to_chat(
+    chat_id: str,
+    text: str,
+    parse_mode: str | None = "HTML",
+    disable_preview: bool = True,
+    retries: int = 2,
+) -> bool:
+    """Send a single message to a specific Telegram chat."""
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     payload = {
-        "chat_id": TELEGRAM_CHAT_ID,
+        "chat_id": chat_id,
         "text": text,
         "disable_web_page_preview": disable_preview,
     }
@@ -145,7 +167,8 @@ def _send_message(
             # If HTML parsing STILL failed after sanitization, strip ALL tags
             if response.status_code == 400 and parse_mode == "HTML":
                 logger.warning(
-                    "[Telegram] HTML still rejected after sanitization. Stripping all tags..."
+                    "[Telegram] HTML still rejected after sanitization for chat %s. Stripping all tags...",
+                    chat_id,
                 )
                 clean_text = re.sub(r"<[^>]+>", "", text)
                 payload["text"] = clean_text
@@ -153,23 +176,23 @@ def _send_message(
                 fallback = requests.post(url, json=payload, timeout=30)
                 if fallback.status_code == 200:
                     return True
-                logger.error("[Telegram] Plain text fallback also failed: %s", fallback.text)
+                logger.error("[Telegram] Plain text fallback also failed for chat %s: %s", chat_id, fallback.text)
                 return False
 
             logger.warning(
-                "[Telegram] Send attempt %d/%d failed (HTTP %d): %s",
-                attempt, retries, response.status_code, response.text[:200],
+                "[Telegram] Send attempt %d/%d failed for chat %s (HTTP %d): %s",
+                attempt, retries, chat_id, response.status_code, response.text[:200],
             )
 
         except requests.exceptions.RequestException as exc:
             logger.warning(
-                "[Telegram] Network error (attempt %d/%d): %s", attempt, retries, exc
+                "[Telegram] Network error for chat %s (attempt %d/%d): %s", chat_id, attempt, retries, exc
             )
 
         if attempt < retries:
             time.sleep(5)
 
-    logger.error("[Telegram] All %d send attempts failed.", retries)
+    logger.error("[Telegram] All %d send attempts failed for chat %s.", retries, chat_id)
     return False
 
 
@@ -257,6 +280,110 @@ def send_startup_ping() -> bool:
         "━━━━━━━━━━━━━━━━━\n"
         "🧠 AI: Gemini 2.5 Flash\n"
         "⏰ Cycle: Every 5 min\n"
+        "💬 Interactive: Send a job URL for instant proposal!\n"
         "🔋 Status: <b>Active</b>",
         parse_mode="HTML",
     )
+
+
+# ---------------------------------------------------------------------------
+# Interactive Bot Helpers — for the Telegram listener
+# ---------------------------------------------------------------------------
+def reply_to_message(
+    chat_id: str | int,
+    text: str,
+    reply_to_message_id: int | None = None,
+    parse_mode: str | None = "HTML",
+) -> dict | None:
+    """
+    Send a reply to a specific message in a chat.
+    Returns the full Telegram response JSON (contains message_id for editing),
+    or None on failure.
+    """
+    if parse_mode == "HTML":
+        text = _sanitize_html(text)
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload: dict = {
+        "chat_id": chat_id,
+        "text": text,
+        "disable_web_page_preview": True,
+    }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    if reply_to_message_id:
+        payload["reply_to_message_id"] = reply_to_message_id
+
+    try:
+        response = requests.post(url, json=payload, timeout=30)
+        if response.status_code == 200:
+            return response.json()
+
+        # Fallback: strip HTML on parse error
+        if response.status_code == 400 and parse_mode == "HTML":
+            logger.warning("[Telegram] HTML rejected in reply, falling back to plain text")
+            clean = re.sub(r"<[^>]+>", "", text)
+            payload["text"] = clean
+            payload.pop("parse_mode", None)
+            fallback = requests.post(url, json=payload, timeout=30)
+            if fallback.status_code == 200:
+                return fallback.json()
+
+        logger.error("[Telegram] Reply failed (HTTP %d): %s", response.status_code, response.text[:200])
+    except Exception as exc:
+        logger.error("[Telegram] Reply error: %s", exc)
+
+    return None
+
+
+def edit_message(
+    chat_id: str | int,
+    message_id: int,
+    text: str,
+    parse_mode: str | None = None,
+) -> bool:
+    """
+    Edit an existing Telegram message. Used for streaming proposal updates.
+    Returns True on success.
+    """
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/editMessageText"
+    payload: dict = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+        "disable_web_page_preview": True,
+    }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+
+    try:
+        response = requests.post(url, json=payload, timeout=15)
+        if response.status_code == 200:
+            return True
+
+        # Telegram returns 400 if new text == old text (not really an error)
+        if response.status_code == 400:
+            body = response.json()
+            desc = body.get("description", "")
+            if "message is not modified" in desc.lower():
+                return True  # Content unchanged — not an error
+            logger.debug("[Telegram] Edit rejected: %s", desc[:150])
+        return False
+
+    except Exception as exc:
+        logger.debug("[Telegram] Edit error: %s", exc)
+        return False
+
+
+def send_typing_action(chat_id: str | int) -> None:
+    """
+    Send 'typing...' indicator in the chat.
+    This shows "HireWire is typing..." to the user for up to 5 seconds.
+    """
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendChatAction"
+    payload = {"chat_id": chat_id, "action": "typing"}
+    try:
+        requests.post(url, json=payload, timeout=10)
+    except Exception:
+        pass  # Non-critical — best effort
+

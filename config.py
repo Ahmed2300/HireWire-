@@ -21,6 +21,7 @@ load_dotenv()
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
+TELEGRAM_GROUP_ID: str = os.getenv("TELEGRAM_GROUP_ID", "")
 
 # ---------------------------------------------------------------------------
 # Application Settings (edit these as needed)
@@ -44,6 +45,7 @@ INTERVAL_MINUTES: int = 5
 
 # Gemini model
 GEMINI_MODEL: str = "gemini-3.1-flash-lite-preview"
+PROPOSAL_MODEL: str = os.getenv("PROPOSAL_MODEL", "gemini-2.5-flash")
 
 # Database
 DB_NAME: str = "mostaql_memory.db"
@@ -53,6 +55,14 @@ SCRAPER_TIMEOUT_MS: int = 60000
 SCRAPER_MIN_DELAY: float = 2.0
 SCRAPER_MAX_DELAY: float = 5.0
 MAX_PROJECTS_PER_RUN: int = 30  # Safety cap per cycle
+
+# Freelancer profile for AI-personalized proposals
+FREELANCER_PROFILE: str = os.getenv(
+    "FREELANCER_PROFILE",
+    "Full-stack developer with 3+ years of experience in web development, "
+    "mobile apps (Flutter/React Native), and business automation. "
+    "Proficient in Python, JavaScript/TypeScript, React, Node.js, and cloud services."
+)
 
 # ---------------------------------------------------------------------------
 # Logging Setup

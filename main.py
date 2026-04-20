@@ -22,6 +22,7 @@ from database import init_db, is_processed, mark_as_processed, cleanup_old_entri
 from scraper import scrape_mostaql, scrape_nafezly, scrape_pph, scrape_guru
 from ai_agent import analyze_projects
 from notifier import send_report, send_alert, send_startup_ping
+from telegram_bot import start_listener_thread, stop_listener
 
 
 # ---------------------------------------------------------------------------
@@ -34,6 +35,7 @@ def _shutdown_handler(signum: int, frame: object) -> None:
     """Handle Ctrl+C gracefully."""
     global _running
     _running = False
+    stop_listener()
     logger.info("\n🛑 Shutdown signal received. Finishing current cycle...")
 
 
@@ -47,11 +49,11 @@ signal.signal(signal.SIGTERM, _shutdown_handler)
 def job() -> None:
     """
     Execute one full automation cycle:
-    1. Scrape Mostaql listing page
+    1. Scrape listing pages platform by platform
     2. Visit each project page to check client hiring rate
     3. Filter against SQLite memory (skip already-seen)
     4. Send serious projects to Gemini AI
-    5. Deliver the report to Telegram
+    5. Deliver the report to Telegram immediately for that platform
     6. Save processed URLs to database
     """
     logger.info("")
@@ -60,76 +62,76 @@ def job() -> None:
     logger.info("━" * 60)
 
     try:
-        # --- Step 1: Scrape all platforms ---
-        logger.info("[Main] 🔍 Scraping Mostaql...")
-        mostaql_result = scrape_mostaql(MOSTAQL_URL)
+        platforms = [
+            ("Mostaql", scrape_mostaql, MOSTAQL_URL),
+            ("Nafezly", scrape_nafezly, NAFEZLY_URL),
+            ("PeoplePerHour", scrape_pph, PPH_URL),
+            ("Guru", scrape_guru, GURU_URL),
+        ]
 
-        logger.info("[Main] 🔍 Scraping Nafezly...")
-        nafezly_result = scrape_nafezly(NAFEZLY_URL)
+        total_processed_overall = 0
 
-        logger.info("[Main] 🔍 Scraping PeoplePerHour...")
-        pph_result = scrape_pph(PPH_URL)
+        for name, scraper_func, url in platforms:
+            logger.info("[Main] 🔍 Scraping %s...", name)
+            try:
+                result = scraper_func(url)
 
-        logger.info("[Main] 🔍 Scraping Guru...")
-        guru_result = scrape_guru(GURU_URL)
+                if result.total_on_page == 0:
+                    logger.warning("[Main] [%s] No projects found on this platform. Site may be down or empty.", name)
+                    continue
 
-        # Merge results from all platforms
-        all_projects = mostaql_result.projects + nafezly_result.projects + pph_result.projects + guru_result.projects
-        total_on_page = mostaql_result.total_on_page + nafezly_result.total_on_page + pph_result.total_on_page + guru_result.total_on_page
+                # --- Step 2: Filter against memory ---
+                new_projects = []
+                already_seen = 0
+                for project in result.projects:
+                    if is_processed(project.url):
+                        already_seen += 1
+                    else:
+                        new_projects.append(project)
 
-        logger.info(
-            "[Main] Combined: %d Mostaql + %d Nafezly + %d PPH + %d Guru = %d total",
-            len(mostaql_result.projects), len(nafezly_result.projects),
-            len(pph_result.projects), len(guru_result.projects), len(all_projects),
-        )
-
-        if total_on_page == 0:
-            logger.warning("[Main] No projects found on any platform. Sites may be down.")
-            return
-
-        # --- Step 2: Filter against memory ---
-        new_projects = []
-        already_seen = 0
-        for project in all_projects:
-            if is_processed(project.url):
-                already_seen += 1
-            else:
-                new_projects.append(project)
-
-        logger.info(
-            "[Main] %d total serious projects, %d are NEW (unseen), %d already in DB",
-            len(all_projects), len(new_projects), already_seen,
-        )
-
-        if not new_projects:
-            logger.info("[Main] No new serious projects to analyze. Going back to sleep. 💤")
-            return
-
-        # --- Step 3: AI Analysis ---
-        ai_report = analyze_projects(new_projects, AI_CRITERIA)
-
-        # --- Step 4: Deliver & Save ---
-        if ai_report and len(ai_report) > 20:
-            success = send_report(ai_report)
-
-            if success:
-                # Mark as processed ONLY after successful delivery
-                for project in new_projects:
-                    mark_as_processed(
-                        url=project.url,
-                        title=project.title,
-                        hiring_rate=project.client.hiring_rate,
-                    )
                 logger.info(
-                    "[Main] ✅ Cycle complete — %d projects processed and saved.",
-                    len(new_projects),
+                    "[Main] [%s] %d total recent projects, %d are NEW (unseen), %d already in DB",
+                    name, len(result.projects), len(new_projects), already_seen,
                 )
-            else:
-                logger.error(
-                    "[Main] ❌ Failed to send Telegram report. Projects NOT marked as processed."
-                )
+
+                if not new_projects:
+                    logger.info("[Main] [%s] No new serious projects to analyze. Moving to next platform. 💤", name)
+                    continue
+
+                # --- Step 3: AI Analysis ---
+                ai_report = analyze_projects(new_projects, AI_CRITERIA)
+
+                # --- Step 4: Deliver & Save ---
+                if ai_report and len(ai_report) > 20:
+                    success = send_report(ai_report)
+
+                    if success:
+                        # Mark as processed ONLY after successful delivery
+                        for project in new_projects:
+                            mark_as_processed(
+                                url=project.url,
+                                title=project.title,
+                                hiring_rate=project.client.hiring_rate,
+                            )
+                        logger.info(
+                            "[Main] ✅ [%s] complete — %d projects processed, delivered, and saved.",
+                            name, len(new_projects),
+                        )
+                        total_processed_overall += len(new_projects)
+                    else:
+                        logger.error(
+                            "[Main] ❌ [%s] Failed to send Telegram report. Projects NOT marked as processed.", name
+                        )
+                else:
+                    logger.info("[Main] [%s] AI determined no projects matched your exact criteria.", name)
+
+            except Exception as e:
+                logger.error("[Main] ❌ Error processing %s: %s", name, e, exc_info=True)
+
+        if total_processed_overall > 0:
+            logger.info("[Main] 🏁 Full cycle finished. Total new projects processed and delivered: %d", total_processed_overall)
         else:
-            logger.info("[Main] AI determined no projects matched your exact criteria.")
+            logger.info("[Main] 💤 Full cycle finished. No new interesting projects found across platforms.")
 
     except Exception as exc:
         logger.error("[Main] ❌ Critical error in job cycle: %s", exc, exc_info=True)
@@ -166,10 +168,11 @@ def main() -> None:
     ██║  ██║██║██║  ██║███████╗╚███╔███╔╝██║██║  ██║███████╗
     ╚═╝  ╚═╝╚═╝╚═╝  ╚═╝╚══════╝ ╚══╝╚══╝ ╚═╝╚═╝  ╚═╝╚══════╝
 {RESET}
-{YELLOW}    ⚡ Autonomous Freelance AI Scout{RESET}
+{YELLOW}    ⚡ Autonomous Freelance AI Scout + Interactive Proposal Bot{RESET}
 {DIM}    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{RESET}
 {MAGENTA}    🌐 Mostaql  •  Nafezly  •  PeoplePerHour  •  Guru{RESET}
 {DIM}    🧠 Powered by Google Gemini  •  📱 Delivered to Telegram{RESET}
+{DIM}    💬 Send a job URL → Get an AI-crafted proposal instantly{RESET}
 {DIM}    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━{RESET}
 """
     print(banner)
@@ -195,6 +198,11 @@ def main() -> None:
     else:
         logger.warning("[Main] ⚠️  Could not reach Telegram. Check your BOT_TOKEN and CHAT_ID.")
 
+    # Start the interactive Telegram bot listener in a daemon thread
+    logger.info("[Main] Starting interactive Telegram bot listener...")
+    bot_thread = start_listener_thread()
+    logger.info("[Main] ✅ Bot listener active — send a job URL to get a proposal!")
+
     # Run the job immediately on startup
     logger.info("[Main] Running initial scan...")
     job()
@@ -202,6 +210,7 @@ def main() -> None:
     # Schedule future runs
     schedule.every(INTERVAL_MINUTES).minutes.do(job)
     logger.info("[Main] ⏳ Scheduled to run every %d minutes. Keep this terminal open.", INTERVAL_MINUTES)
+    logger.info("[Main] 💬 Interactive bot is listening for job URLs.")
     logger.info("[Main] Press Ctrl+C to stop.\n")
 
     # Keep-alive loop
