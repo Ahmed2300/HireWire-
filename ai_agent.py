@@ -38,6 +38,7 @@ def _projects_to_text(projects: list[Project]) -> str:
             "mostaql": "مستقل",
             "nafezly": "نفذلي",
             "pph": "PeoplePerHour",
+            "guru": "Guru",
         }.get(p.source, p.source)
 
         item = {
@@ -46,6 +47,7 @@ def _projects_to_text(projects: list[Project]) -> str:
             "source": source_label,
             "description": p.description[:500] if p.description else "غير متوفر",
             "budget": p.budget or "غير محدد",
+            "duration": p.duration or "غير محددة",
             "skills": p.skills or [],
             "proposals": p.proposals_count or "غير معروف",
             "client_name": p.client.name or "غير معروف",
@@ -56,6 +58,8 @@ def _projects_to_text(projects: list[Project]) -> str:
             ),
             "client_projects": p.client.total_projects or 0,
             "client_country": p.client.country or "",
+            "client_join_date": p.client.join_date or "",
+            "is_new_client": p.client.is_new_client,
             "time_posted": p.time_posted or "",
         }
         items.append(item)
@@ -105,7 +109,7 @@ def analyze_projects(projects: list[Project], criteria: str) -> str | None:
 ━━━━━━━━━━━━━━━━
 
 <b>1️⃣ اسم المشروع</b>
-🌐 المنصة: مستقل / نفذلي / PeoplePerHour
+🌐 المنصة: مستقل / نفذلي / PeoplePerHour / Guru
 💰 الميزانية: $500 أو £45/hr (Hourly)
 👤 العميل: اسم العميل
 📊 نسبة التوظيف: 85%
@@ -123,7 +127,7 @@ def analyze_projects(projects: list[Project], criteria: str) -> str | None:
 📝 التعليمات الإضافية:
 1. حلل كل مشروع وحدد مدى تطابقه مع المعايير.
 2. رتّب المشاريع حسب الأهمية (الأنسب أولاً).
-3. اذكر المنصة (مستقل/نفذلي/PeoplePerHour) لكل مشروع.
+3. اذكر المنصة (مستقل/نفذلي/PeoplePerHour/Guru) لكل مشروع.
 4. أبرز العملاء الجادين (نسبة توظيف عالية أو مشاريع مكتملة كثيرة).
 5. انسخ الميزانية كما هي من البيانات بدون تغيير.
 6. إذا لم يتطابق أي مشروع، اكتب "لا توجد مشاريع مطابقة حالياً."
