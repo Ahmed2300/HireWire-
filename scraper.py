@@ -108,6 +108,22 @@ def _parse_arabic_date(text: str) -> datetime | None:
         return None
 
 
+def _extract_arabic_date_text(text: str) -> str:
+    """Extract a clean 'day month year' date from surrounding card text."""
+    if not text:
+        return ""
+    match = re.search(r"(\d{1,2}\s+\S+\s+\d{4})", text.strip())
+    return match.group(1).strip() if match else ""
+
+
+def _clean_budget(text: str) -> str:
+    """Strip the 'الميزانية' label so only the amount remains."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"^\s*الميزانية\s*[:\-]?\s*", "", text.strip())
+    return cleaned.strip()
+
+
 def _is_new_client(join_date_text: str, grace_days: int = NEW_CLIENT_DAYS) -> bool:
     """Return True if the client joined within the last `grace_days` days."""
     dt = _parse_arabic_date(join_date_text)
@@ -340,8 +356,8 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
             # Search parent container
             parent_text = join_label.locator("..").inner_text().strip()
             
-            # Remove the label to leave just the date string
-            date_text = parent_text.replace("تاريخ", "").replace("التسجيل", "").strip()
+            # Extract only the date, not the whole owner-card text
+            date_text = _extract_arabic_date_text(parent_text)
             if date_text:
                 client.join_date = date_text
             else:
@@ -349,7 +365,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
                 try:
                     sibling_text = join_label.evaluate("el => el.nextElementSibling ? el.nextElementSibling.innerText : ''")
                     if sibling_text:
-                        client.join_date = sibling_text.strip()
+                        client.join_date = _extract_arabic_date_text(sibling_text) or sibling_text.strip()
                 except Exception:
                     pass
             
@@ -428,7 +444,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
         try:
             elem = page.locator(selector).first
             if elem.count() > 0:
-                budget = elem.inner_text().strip()
+                budget = _clean_budget(elem.inner_text().strip())
                 break
         except Exception:
             continue
@@ -442,7 +458,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
                 # Extract line with $ or numbers
                 for line in parent_text.split("\n"):
                     if "$" in line or re.search(r"\d+\.\d+", line):
-                        budget = line.strip()
+                        budget = _clean_budget(line.strip())
                         break
         except Exception:
             pass
@@ -752,7 +768,7 @@ def _scrape_nafezly_project(page: Page, url: str, title: str) -> Project:
             parent_text = budget_label.first.locator("..").inner_text().strip()
             for line in parent_text.split("\n"):
                 if "$" in line or re.search(r"\d+\s*-\s*\d+", line):
-                    budget = line.strip()
+                    budget = _clean_budget(line.strip())
                     break
     except Exception:
         pass
