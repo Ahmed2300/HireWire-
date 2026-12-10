@@ -6,7 +6,6 @@ Ties all components together into a self-sustaining automation loop.
 import time
 import signal
 import sys
-import schedule
 
 from config import (
     logger,
@@ -23,6 +22,7 @@ from scraper import scrape_mostaql, scrape_nafezly, scrape_pph, scrape_guru
 from ai_agent import analyze_projects
 from notifier import send_report, send_alert, send_startup_ping
 from telegram_bot import start_listener_thread, stop_listener
+from smart_scheduler import SmartScheduler
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +46,7 @@ signal.signal(signal.SIGTERM, _shutdown_handler)
 # ---------------------------------------------------------------------------
 # Main Job
 # ---------------------------------------------------------------------------
-def job() -> None:
+def job() -> bool:
     """
     Execute one full automation cycle:
     1. Scrape listing pages platform by platform
@@ -132,19 +132,21 @@ def job() -> None:
             logger.info("[Main] 🏁 Full cycle finished. Total new projects processed and delivered: %d", total_processed_overall)
         else:
             logger.info("[Main] 💤 Full cycle finished. No new interesting projects found across platforms.")
+        return True
 
     except Exception as exc:
         logger.error("[Main] ❌ Critical error in job cycle: %s", exc, exc_info=True)
         # Try to send error alert via Telegram
         try:
             send_alert(
-                f"⚠️ Alert: Mostaql AI Agent Error\n\n"
+                f"⚠️ Alert: HireWire Error\n\n"
                 f"Error: {str(exc)[:500]}\n"
                 f"Time: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
                 f"The script will retry on the next scheduled cycle."
             )
         except Exception:
             pass  # If Telegram itself is down, just log
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -203,20 +205,36 @@ def main() -> None:
     bot_thread = start_listener_thread()
     logger.info("[Main] ✅ Bot listener active — send a job URL to get a proposal!")
 
+    # Initialize adaptive smart scheduler
+    scheduler = SmartScheduler(min_interval=3, max_interval=30)
+
     # Run the job immediately on startup
     logger.info("[Main] Running initial scan...")
-    job()
+    if job():
+        scheduler.report_success()
+    else:
+        scheduler.report_error()
 
-    # Schedule future runs
-    schedule.every(INTERVAL_MINUTES).minutes.do(job)
-    logger.info("[Main] ⏳ Scheduled to run every %d minutes. Keep this terminal open.", INTERVAL_MINUTES)
+    logger.info("[Main] ⏳ SmartScheduler active. Keep this terminal open.")
     logger.info("[Main] 💬 Interactive bot is listening for job URLs.")
     logger.info("[Main] Press Ctrl+C to stop.\n")
 
-    # Keep-alive loop
+    # Keep-alive adaptive loop
     while _running:
-        schedule.run_pending()
-        time.sleep(30)  # Check every 30s for minute-level precision
+        wait_minutes = scheduler.get_interval()
+        wait_seconds = wait_minutes * 60
+        elapsed = 0
+        while _running and elapsed < wait_seconds:
+            time.sleep(5)
+            elapsed += 5
+
+        if not _running:
+            break
+
+        if job():
+            scheduler.report_success()
+        else:
+            scheduler.report_error()
 
     logger.info("🛑 HireWire stopped gracefully. Goodbye!")
 

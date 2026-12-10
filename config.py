@@ -148,7 +148,7 @@ def validate_config() -> bool:
 
     if missing:
         logger.error(
-            "❌ Missing required environment variables: %s", ", ".join(missing)
+            "Missing required environment variables: %s", ", ".join(missing)
         )
         logger.error("   Please fill in your .env file and restart.")
         return False

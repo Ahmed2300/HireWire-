@@ -211,7 +211,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
         logger.warning("[Scraper] Failed to load project page %s: %s", url, exc)
         return Project(title=title, url=url)
 
-    client = ClientInfo()
+    client = ClientInfo(hiring_rate=-1)
 
     # =========================================================================
     # STRATEGY 1: Locate "معدل التوظيف" label, then read parent row for value
@@ -234,7 +234,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
                     pct_match = re.search(r"(\d+(?:\.\d+)?)\s*%", parent_text)
                     if pct_match:
                         rate = float(pct_match.group(1))
-                        if 0 < rate <= 100:
+                        if 0 <= rate <= 100:
                             client.hiring_rate = int(rate)  # Store as int (63)
                             logger.info("  → Hiring rate found (parent traversal): %.2f%% → %d%%", rate, client.hiring_rate)
                             break
@@ -242,7 +242,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
                     continue
 
             # Alternative: check next sibling via evaluate
-            if client.hiring_rate == 0:
+            if client.hiring_rate < 0:
                 try:
                     # Use JS to get the next sibling or adjacent cell value
                     rate_text = label_elem.evaluate("""el => {
@@ -266,7 +266,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
                         pct_match = re.search(r"(\d+(?:\.\d+)?)\s*%", rate_text)
                         if pct_match:
                             rate = float(pct_match.group(1))
-                            if 0 < rate <= 100:
+                            if 0 <= rate <= 100:
                                 client.hiring_rate = int(rate)
                                 logger.info("  → Hiring rate found (JS sibling): %.2f%% → %d%%", rate, client.hiring_rate)
                 except Exception as js_err:
@@ -279,7 +279,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
     # STRATEGY 2: Broad page text scan with flexible regex
     # The label and value may be separated by newlines, spaces, or other text
     # =========================================================================
-    if client.hiring_rate == 0:
+    if client.hiring_rate < 0:
         try:
             page_text = page.inner_text("body")
             # Allow newlines, whitespace, and other characters between label and value
@@ -297,7 +297,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
                 match = re.search(pattern, page_text, re.IGNORECASE)
                 if match:
                     rate = float(match.group(1))
-                    if 0 < rate <= 100:
+                    if 0 <= rate <= 100:
                         client.hiring_rate = int(rate)
                         logger.info("  → Hiring rate found (text regex): %.2f%% → %d%%", rate, client.hiring_rate)
                         break
@@ -307,7 +307,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
     # =========================================================================
     # STRATEGY 3: Look for any percentage elements in the owner/client section
     # =========================================================================
-    if client.hiring_rate == 0:
+    if client.hiring_rate < 0:
         try:
             # Find the section titled "صاحب المشروع" and extract all percentages
             owner_section = page.locator("text=صاحب المشروع")
@@ -321,7 +321,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
                             pct_match = re.search(r"(\d+(?:\.\d+)?)\s*%", container_text)
                             if pct_match:
                                 rate = float(pct_match.group(1))
-                                if 0 < rate <= 100:
+                                if 0 <= rate <= 100:
                                     client.hiring_rate = int(rate)
                                     logger.info("  → Hiring rate found (owner section): %.2f%% → %d%%", rate, client.hiring_rate)
                                     break
@@ -358,7 +358,7 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
     except Exception as e:
         logger.debug("  → Strategy 4 (join date) failed: %s", e)
 
-    if client.hiring_rate == 0:
+    if client.hiring_rate <= 0:
         if not client.is_new_client:
             logger.debug("  → ⚠️ Hiring rate 0%% and NOT a new client (joined %s): %s", client.join_date or "unknown", url)
 
@@ -490,11 +490,34 @@ def _scrape_project_page(page: Page, url: str, title: str) -> Project:
     except Exception:
         pass
 
+    # --- Extract Duration, Time Posted & Client Projects Count ---
+    duration = ""
+    time_posted = ""
+    try:
+        body_text = page.inner_text("body")
+        dur_match = re.search(r"مدة\s*التنفيذ\s*[:\n]?\s*([^\n]{2,40})", body_text)
+        if dur_match:
+            duration = dur_match.group(1).strip()
+        time_match = re.search(r"تاريخ\s*النشر\s*[:\n]?\s*([^\n]{2,40})", body_text)
+        if time_match:
+            time_posted = time_match.group(1).strip()
+        if not client.total_projects:
+            proj_count_match = re.search(
+                r"(?:المشاريع\s*المفتوحة|المشاريع\s*المنشورة|المشاريع)\s*[:\n]?\s*(\d+)",
+                body_text,
+            )
+            if proj_count_match:
+                client.total_projects = int(proj_count_match.group(1))
+    except Exception:
+        pass
+
     project = Project(
         title=title,
         url=url,
         description=description,
         budget=budget,
+        duration=duration,
+        time_posted=time_posted,
         skills=skills,
         proposals_count=proposals,
         client=client,
@@ -757,11 +780,30 @@ def _scrape_nafezly_project(page: Page, url: str, title: str) -> Project:
     except Exception:
         pass
 
+    # --- Duration, Time Posted & Client Stats (if shown) ---
+    duration = ""
+    time_posted = ""
+    try:
+        body_text = page.inner_text("body")
+        dur_match = re.search(r"مدة\s*التنفيذ\s*[:\n]?\s*([^\n]{2,40})", body_text)
+        if dur_match:
+            duration = dur_match.group(1).strip()
+        time_match = re.search(r"(?:تاريخ\s*النشر|نشر\s*منذ)\s*[:\n]?\s*([^\n]{2,40})", body_text)
+        if time_match:
+            time_posted = time_match.group(1).strip()
+        hire_match = re.search(r"(?:نسبة|معدل)\s*التوظيف[\s\S]{0,40}?(\d+(?:\.\d+)?)\s*%", body_text)
+        if hire_match:
+            client.hiring_rate = int(float(hire_match.group(1)))
+    except Exception:
+        pass
+
     project = Project(
         title=title,
         url=url,
         description=description,
         budget=budget,
+        duration=duration,
+        time_posted=time_posted,
         skills=skills,
         proposals_count=proposals,
         client=client,

@@ -7,3 +7,7 @@ __pycache__/
 logs/
 .agents/
 *.log
+bot_logs.txt
+guru_test.txt
+test_output.txt
+test_result.txt

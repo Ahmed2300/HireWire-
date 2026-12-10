@@ -26,6 +26,7 @@ class Project:
     url: str
     description: str = ""
     budget: str = ""
+    duration: str = ""
     time_posted: str = ""
     skills: list[str] = field(default_factory=list)
     proposals_count: str = ""
